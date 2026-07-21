@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Weather Dashboard</title>
+  <style>
+:root{
+  --bg:#f4f7fb;
+  --card:#ffffff;
+  --muted:#6b7280;
+  --accent:#2563eb;
+  --radius:10px;
+  font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+}
+*{box-sizing:border-box}
+html,body,#root{height:100%}
+body{
+  margin:0;
+  background:linear-gradient(180deg,var(--bg),#ffffff);
+  color:#0f172a;
+  -webkit-font-smoothing:antialiased;
+  -moz-osx-font-smoothing:grayscale;
+  padding:24px;
+}
+.container{max-width:980px;margin:0 auto;}
+.header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.header h1{margin:0;font-size:20px}
+.controls{display:flex;gap:8px;align-items:center}
+.controls input[type="search"]{padding:8px 10px;border-radius:8px;border:1px solid #e6e9ee;width:260px}
+.controls button{padding:8px 12px;background:var(--accent);color:white;border:none;border-radius:8px;cursor:pointer}
+.unit-toggle label{margin-left:6px;color:var(--muted);font-size:13px}
+.status{color:var(--muted);margin-bottom:12px}
+.card{background:var(--card);border-radius:var(--radius);padding:16px;box-shadow:0 6px 18px rgba(15,23,42,0.06);margin-bottom:14px}
+.current{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.current-left .location{font-weight:600;font-size:18px}
+.current-left .description{color:var(--muted);font-size:14px;margin-top:6px}
+.current-right{text-align:right}
+.temp{font-size:44px;font-weight:600}
+.meta{color:var(--muted);font-size:13px;margin-top:8px;display:flex;gap:12px;justify-content:flex-end}
+.hourly h2{margin:0 0 8px 0}
+.forecast h2{margin-top:0}
+.days{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:12px}
+.day{padding:10px;background:linear-gradient(180deg,#ffffff,#fbfdff);border-radius:8px;text-align:center;border:1px solid #eef2ff}
+.day .date{font-weight:600;margin-bottom:6px}
+.day .range{color:var(--muted);font-size:13px;margin-top:8px}
+.hidden{display:none}
+.footer{margin-top:18px;color:var(--muted);text-align:center;font-size:12px}
+@media (max-width:520px){
+  .header{flex-direction:column;align-items:flex-start;gap:10px}
+  .controls{width:100%}
+  .controls input[type="search"]{width:100%}
+}
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <h1>Weather Dashboard</h1>
+      <div class="controls">
+        <input id="search" type="search" placeholder="Search city or place (e.g. London)" />
+        <button id="searchBtn">Search</button>
+        <div class="unit-toggle">
+          <label><input type="radio" name="unit" value="C" checked /> °C</label>
+          <label><input type="radio" name="unit" value="F" /> °F</label>
+        </div>
+      </div>
+    </header>
+
+    <section id="status" class="status">Loading...</section>
+
+    <section id="current" class="card current hidden">
+      <div class="current-left">
+        <div id="location" class="location"></div>
+        <div id="description" class="description"></div>
+      </div>
+      <div class="current-right">
+        <div id="temp" class="temp"></div>
+        <div class="meta">
+          <span id="wind"></span>
+          <span id="precip"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="hourly" class="card hourly hidden">
+      <h2>Hourly (next 48h)</h2>
+      <div style="height:160px;">
+        <canvas id="hourChart"></canvas>
+      </div>
+    </section>
+
+    <section id="forecast" class="forecast hidden">
+      <h2>Forecast</h2>
+      <div id="days" class="days"></div>
+    </section>
+
+    <footer class="footer">
+      <small>Data provided by Open‑Meteo • No API key required</small>
+    </footer>
+  </main>
+
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+/* app (inlined) - uses Open-Meteo public APIs */
+const geocodeBase = 'https://geocoding-api.open-meteo.com/v1/search';
+const weatherBase = 'https://api.open-meteo.com/v1/forecast';
+
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const currentCard = $('current');
+const forecastSection = $('forecast');
+const hourlySection = $('hourly');
+const daysContainer = $('days');
+const locationEl = $('location');
+const descriptionEl = $('description');
+const tempEl = $('temp');
+const windEl = $('wind');
+const precipEl = $('precip');
+const searchInput = $('search');
+const searchBtn = $('searchBtn');
+
+let unit = 'C';
+let hourChart = null;
+
+// map codes to emoji/text (partial)
+const weatherMap = {
+  0: ['Clear', '☀️'],
+  1: ['Mainly clear', '🌤️'],
+  2: ['Partly cloudy', '⛅'],
+  3: ['Overcast', '☁️'],
+  45: ['Fog', '🌫️'],
+  48: ['Depositing rime fog', '🌫️'],
+  51: ['Light drizzle', '🌦️'],
+  53: ['Moderate drizzle', '🌦️'],
+  55: ['Dense drizzle', '🌧️'],
+  61: ['Slight rain', '🌧️'],
+  63: ['Moderate rain', '🌧️'],
+  65: ['Heavy rain', '⛈️'],
+  71: ['Slight snow', '🌨️'],
+  73: ['Moderate snow', '🌨️'],
+  75: ['Heavy snow', '❄️'],
+  95: ['Thunderstorm', '⛈️'],
+  99: ['Severe thunderstorm', '🌩️']
+};
+
+function setStatus(msg, isError=false){
+  statusEl.textContent = msg;
+  statusEl.style.color = isError ? '#b91c1c' : '';
+}
+
+function showError(msg){
+  setStatus(msg, true);
+  currentCard.classList.add('hidden');
+  forecastSection.classList.add('hidden');
+  hourlySection.classList.add('hidden');
+}
+
+async function geocodePlace(name){
+  const url = `${geocodeBase}?name=${encodeURIComponent(name)}&count=5&language=en&format=json`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('Geocoding failed');
+  const data = await res.json();
+  if(!data.results || data.results.length === 0) throw new Error('Place not found');
+  const top = data.results[0];
+  return {
+    name: `${top.name}${top.admin1 ? ', ' + top.admin1 : ''}${top.country ? ', ' + top.country : ''}`,
+    latitude: top.latitude,
+    longitude: top.longitude
+  };
+}
+
+function buildWeatherUrl(lat, lon){
+  const params = new URLSearchParams({
+    latitude: lat,
+    longitude: lon,
+    current_weather: 'true',
+    timezone: 'auto',
+    daily: 'temperature_2m_max,temperature_2m_min,precipitation_sum',
+    hourly: 'temperature_2m,precipitation,windspeed_10m',
+    forecast_days: '7'
+  });
+  return `${weatherBase}?${params.toString()}`;
+}
+
+function cToF(c){ return (c * 9/5) + 32; }
+function formatTemp(tC){ return unit === 'C' ? `${Math.round(tC)}°C` : `${Math.round(cToF(tC))}°F`; }
+
+function formatDate(iso){
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+}
+function formatHour(iso){
+  const d = new Date(iso);
+  return d.toLocaleString(undefined,{hour:'numeric',hour12:true});
+}
+
+async function fetchWeatherFor(coords){
+  try{
+    setStatus('Fetching weather…');
+    const url = buildWeatherUrl(coords.latitude, coords.longitude);
+    const res = await fetch(url);
+    if(!res.ok) throw new Error('Weather API error');
+    const data = await res.json();
+    renderWeather(coords.name, data);
+    setStatus('');
+  }catch(err){
+    showError('Failed to fetch weather: ' + err.message);
+  }
+}
+
+function renderWeather(placeName, data){
+  if(!data.current_weather || !data.daily) {
+    showError('Incomplete weather data returned.');
+    return;
+  }
+  currentCard.classList.remove('hidden');
+  forecastSection.classList.remove('hidden');
+  hourlySection.classList.remove('hidden');
+
+  const cur = data.current_weather;
+  const code = cur.weathercode;
+  const codeInfo = weatherMap[code] || ['Unknown', '❓'];
+
+  locationEl.textContent = placeName + ' • ' + formatDate(cur.time);
+  descriptionEl.textContent = `${codeInfo[1]} ${codeInfo[0]}`;
+
+  tempEl.textContent = formatTemp(cur.temperature);
+  windEl.textContent = `Wind ${Math.round(cur.windspeed)} km/h`;
+  precipEl.textContent = '';
+
+  // Render forecast days from daily
+  daysContainer.innerHTML = '';
+  const daily = data.daily;
+  for(let i=0;i<daily.time.length;i++){
+    const day = document.createElement('div');
+    day.className = 'day';
+    const date = document.createElement('div');
+    date.className='date';
+    date.textContent = formatDate(daily.time[i]);
+    const icon = document.createElement('div');
+    icon.className='icon';
+    const precip = daily.precipitation_sum[i];
+    const precipText = precip > 0 ? '🌧️' : '☀️';
+    icon.textContent = precipText;
+    const range = document.createElement('div');
+    range.className='range';
+    range.textContent = `${formatTemp(daily.temperature_2m_max[i])} / ${formatTemp(daily.temperature_2m_min[i])}`;
+    const prec = document.createElement('div');
+    prec.className='prec';
+    prec.textContent = `Precip ${precip} mm`;
+    day.append(date, icon, range, prec);
+    daysContainer.appendChild(day);
+  }
+  // Build hourly chart (next 48 hours)
+  if(data.hourly && data.hourly.time && data.hourly.temperature_2m){
+    const times = data.hourly.time;
+    const temps = data.hourly.temperature_2m;
+    const nowIso = cur.time;
+    let startIdx = times.findIndex(t => t >= nowIso);
+    if(startIdx === -1) startIdx = 0;
+    const slice = times.slice(startIdx, startIdx + 48);
+    const tSlice = temps.slice(startIdx, startIdx + 48);
+    const labels = slice.map(s => formatHour(s));
+    const dataValues = tSlice.map(v => unit === 'C' ? v : cToF(v));
+    renderHourChart(labels, dataValues);
+  } else {
+    hourlySection.classList.add('hidden');
+  }
+
+  // Save last search
+  try{
+    localStorage.setItem('lastSearch', JSON.stringify({placeName}));
+  }catch(e){}
+}
+
+function renderHourChart(labels, dataValues){
+  const ctx = document.getElementById('hourChart').getContext('2d');
+  if(hourChart) hourChart.destroy();
+  hourChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        label: `Temperature (${unit})`,
+        data: dataValues.map(v => Math.round(v*10)/10),
+        borderColor: '#2563eb',
+        backgroundColor: 'rgba(37,99,235,0.08)',
+        tension: 0.3,
+        pointRadius: 2,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        x: { display: true },
+        y: { display: true, ticks: { callback: v => `${Math.round(v)}°` } }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: { label: ctx => `${ctx.parsed.y}°${unit}` }
+        }
+      }
+    }
+  });
+}
+
+async function doSearch(q){
+  if(!q) { showError('Please enter a search term'); return; }
+  try{
+    setStatus('Geocoding…');
+    const coords = await geocodePlace(q);
+    await fetchWeatherFor(coords);
+  }catch(err){
+    showError(err.message);
+  }
+}
+
+function wireControls(){
+  searchBtn.addEventListener('click', ()=> doSearch(searchInput.value.trim()));
+  searchInput.addEventListener('keydown', (e)=> { if(e.key==='Enter') doSearch(searchInput.value.trim()); });
+
+  document.querySelectorAll('input[name="unit"]').forEach(r => {
+    r.addEventListener('change', e => {
+      unit = e.target.value;
+      const last = localStorage.getItem('lastSearch');
+      if(last){
+        try{
+          const parsed = JSON.parse(last);
+          if(parsed.placeName) doSearch(parsed.placeName);
+        }catch(e){}
+      }
+    });
+  });
+}
+
+async function init(){
+  wireControls();
+  const last = localStorage.getItem('lastSearch');
+  if(navigator.geolocation){
+    navigator.geolocation.getCurrentPosition(async pos => {
+      const lat = pos.coords.latitude;
+      const lon = pos.coords.longitude;
+      try{
+        setStatus('Resolving your location…');
+        await fetchWeatherFor({name: 'Your location', latitude: lat, longitude: lon});
+        setStatus('');
+      }catch(e){
+        if(last){
+          const parsed = JSON.parse(last);
+          doSearch(parsed.placeName);
+        } else {
+          doSearch('London');
+        }
+      }
+    }, (err) => {
+      if(last){
+        const parsed = JSON.parse(last);
+        doSearch(parsed.placeName);
+      } else {
+        doSearch('London');
+      }
+    }, {timeout:5000});
+  } else {
+    if(last){
+      const parsed = JSON.parse(last);
+      doSearch(parsed.placeName);
+    } else {
+      doSearch('London');
+    }
+  }
+}
+
+init();
+  </script>
+</body>
+</html>
