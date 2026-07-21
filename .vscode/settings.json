@@ -1,4 +1,4 @@
-{
+{'\b(?:[a-z]+(?:\s+)){11,23}[a-z]+\b' 
     "search.useGlobalIgnoreFiles": true,
     "search.useParentIgnoreFiles": true
 }
